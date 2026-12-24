@@ -6,12 +6,15 @@ Installs the plugin to the KiCad 9 plugins directory.
 
 Usage:
     python install_plugin.py [--no-deps] [--uninstall] [--symlink] [--keep-pcm]
+                             [--symlink-skills [DIR]]
 
 Options:
     --no-deps               Skip installing Python dependencies
     --uninstall             Remove the plugin instead of installing
     --symlink               Create symlink instead of copying (for development)
     --keep-pcm              Don't disable conflicting PCM copies of this plugin
+    --symlink-skills [DIR]  Copy the plugin, but link each skill to DIR/<name>
+                            (default DIR: this checkout's .claude/skills)
 
 On install, any copy of this plugin previously installed through KiCad's Plugin &
 Content Manager is detected (it sits next to the local install in
@@ -424,6 +427,28 @@ def copy_plugin(source_dir: Path, dest_dir: Path):
     print("  Done")
 
 
+def link_skills(source_dir: Path, dest_dir: Path, link_dir: Path):
+    """Replace each skill copy_plugin() copied with a symlink to link_dir/<name>.
+
+    The plugin's Auto tab then runs the skills from link_dir, so an edit there
+    needs no reinstall. A skill with no SKILL.md under link_dir keeps its copy.
+    """
+    installed = dest_dir / ".claude" / "skills"
+    linked = 0
+    for src in sorted((source_dir / ".claude" / "skills").iterdir()):
+        if not src.is_dir() or src.name == "__pycache__":
+            continue
+        target = link_dir / src.name
+        if not (target / "SKILL.md").is_file():
+            print(f"  Skill {src.name}: no SKILL.md in {target}, kept the copy")
+            continue
+        if (installed / src.name).is_dir():
+            shutil.rmtree(installed / src.name)
+        (installed / src.name).symlink_to(target)
+        linked += 1
+    print(f"  Linked {linked} skill(s) to {link_dir}")
+
+
 def create_symlink(source_dir: Path, dest_dir: Path):
     """Create a symlink to the plugin source (for development)."""
     # Remove existing installation if present
@@ -543,6 +568,8 @@ def main():
 Examples:
     python install_plugin.py              # Install the plugin
     python install_plugin.py --symlink    # Create symlink (for development)
+    python install_plugin.py --symlink-skills ~/.agents/skills
+                                          # Copy, but link the skills
     python install_plugin.py --uninstall  # Remove the plugin
 """
     )
@@ -565,6 +592,14 @@ Examples:
         "--keep-pcm",
         action="store_true",
         help="Don't disable conflicting PCM (Plugin & Content Manager) copies of this plugin"
+    )
+    parser.add_argument(
+        "--symlink-skills",
+        nargs="?",
+        const=str(get_source_dir() / ".claude" / "skills"),
+        metavar="DIR",
+        help="Copy the plugin but link each skill to DIR/<name> "
+             "(default DIR: this checkout's .claude/skills)"
     )
 
     args = parser.parse_args()
@@ -662,6 +697,9 @@ Examples:
                 create_symlink(source_dir, dest_dir)
             else:
                 copy_plugin(source_dir, dest_dir)
+                if args.symlink_skills:
+                    link_skills(source_dir, dest_dir,
+                                Path(args.symlink_skills).expanduser().resolve())
             installed_count += 1
         except Exception as e:
             print(f"  Error installing plugin: {e}")
